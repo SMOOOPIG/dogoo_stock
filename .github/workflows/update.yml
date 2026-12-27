@@ -27,6 +27,22 @@ jobs:
           pip install -r requirements.txt
           playwright install --with-deps chromium
 
+      - name: 還原瀏覽器登入狀態
+        env:
+          BROWSER_PROFILE_ZIP_B64: ${{ secrets.BROWSER_PROFILE_ZIP_B64 }}
+        run: |
+          python -c "
+          import base64, io, os, zipfile
+          data = os.environ.get('BROWSER_PROFILE_ZIP_B64', '').strip()
+          if data:
+              os.makedirs('browser_profile', exist_ok=True)
+              with zipfile.ZipFile(io.BytesIO(base64.b64decode(data))) as z:
+                  z.extractall('browser_profile')
+              print('已還原 browser_profile 登入狀態！')
+          else:
+              print('未設定 BROWSER_PROFILE_ZIP_B64，略過還原。')
+          "
+
       - name: Run updater
         env:
           DISCORD_WEBHOOK_URL: ${{ secrets.DISCORD_WEBHOOK_URL }}
