@@ -142,24 +142,98 @@
     function importCSV(e) {
       const file = e.target.files[0];
       if (!file) return;
-      const reader = new FileReader();
-      reader.onload = ev => {
-        const lines = ev.target.result.split(/\r?\n/).filter(Boolean);
-        let count = 0;
-        lines.slice(1).forEach(line => {
-          const cols = line.split(",").map(s => s.replace(/"/g, "").trim());
-          const code = cols[0];
-          if (!/^\d{4,6}[A-Z]?$/.test(code)) return;
-          const name = DATA.stockMap[code] || cols[1] || code;
-          const shares = parseInt((cols[2] || "1").replace(/,/g, ""), 10) || 1;
+      e.target.value = ""; // 允許重複選擇同一個檔案
+      const fail = msg => alert("CSV 匯入失敗：" + msg);
+      file.arrayBuffer().then(buf => {
+        let text;
+        try {
+          text = new TextDecoder("utf-8", { fatal: true }).decode(buf);
+        } catch (err) {
+          try {
+            text = new TextDecoder("big5").decode(buf); // 部分券商匯出為 Big5
+          } catch (err2) {
+            return fail("無法以 UTF-8 或 Big5 解碼，請確認檔案是 CSV 文字檔");
+          }
+        }
+        text = text.replace(/^\uFEFF/, ""); // 去 BOM
+        // 支援引號包住的欄位（如 "1,596" 內含逗號）
+        const splitLine = line => {
+          const out = [];
+          let cur = "", q = false;
+          for (let i = 0; i < line.length; i++) {
+            const ch = line[i];
+            if (q) {
+              if (ch === '"') { if (line[i + 1] === '"') { cur += '"'; i++; } else q = false; }
+              else cur += ch;
+            } else if (ch === '"') q = true;
+            else if (ch === ",") { out.push(cur); cur = ""; }
+            else cur += ch;
+          }
+          out.push(cur);
+          return out.map(s => s.trim());
+        };
+        const rows = text.split(/\r?\n/).map(l => l.trim()).filter(Boolean).map(splitLine);
+        if (!rows.length) return fail("檔案內容是空的");
+        const CODE_RE = /^\d{4,6}[A-Z]?$/;
+        const norm = s => (s || "").replace(/[\s*\u3000]/g, "");
+        const NAME_MAP = {};
+        Object.entries(NAME_TO_CODE).forEach(([n, c]) => { NAME_MAP[norm(n)] = c; });
+        let codeIdx = -1, nameIdx = -1, sharesIdx = -1;
+        // 1) 表頭偵測：同一列出現兩種以上關鍵字（股號/代號、股名/名稱、股數/餘額）即視為表頭
+        for (const r of rows.slice(0, 30)) {
+          const c = r.findIndex(h => /股號|代號/.test(h));
+          const n = r.findIndex(h => /股名|名稱/.test(h));
+          const s = r.findIndex(h => /股數|餘額/.test(h));
+          if ((c >= 0) + (n >= 0) + (s >= 0) >= 2) {
+            codeIdx = c;
+            nameIdx = n;
+            sharesIdx = s;
+            break;
+          }
+        }
+        // 2) 無表頭：逐欄統計反推（優先找對得上 data.js 的代號欄，再找股名欄與整數欄）
+        if (codeIdx < 0 && nameIdx < 0) {
+          const width = rows.reduce((m, r) => Math.max(m, r.length), 0);
+          const need = Math.max(1, Math.ceil(rows.length / 2));
+          for (let i = 0; i < width; i++) {
+            const col = rows.map(r => (r[i] || "").toUpperCase());
+            if (codeIdx < 0 && col.filter(v => DATA.stockMap[v]).length >= need) codeIdx = i;
+            else if (nameIdx < 0 && col.filter(v => NAME_MAP[norm(v)]).length >= need) nameIdx = i;
+          }
+          const start = Math.min(...[codeIdx, nameIdx].filter(i => i >= 0)) + 1;
+          for (let i = start; i < width && sharesIdx < 0; i++) {
+            if (i === codeIdx || i === nameIdx) continue;
+            if (rows.filter(r => /^[0-9]+(,[0-9]{3})*$/.test(r[i] || "")).length >= need) sharesIdx = i;
+          }
+        }
+        if (codeIdx < 0 && nameIdx < 0) return fail("找不到股號/代號或股名/名稱欄位，無法辨識任何股票");
+        let count = 0, skipped = 0;
+        rows.forEach(r => {
+          let code = codeIdx >= 0 ? (r[codeIdx] || "").toUpperCase() : "";
+          if (/^\d{1,3}$/.test(code)) code = code.padStart(4, "0"); // Excel 轉存常吃掉前導零
+          if (!CODE_RE.test(code) && nameIdx >= 0) code = NAME_MAP[norm(r[nameIdx])] || "";
+          if (!CODE_RE.test(code)) { skipped++; return; } // 略過帳號、日期、說明等非資料列
+          const shares = sharesIdx >= 0 ? parseInt((r[sharesIdx] || "").replace(/,/g, ""), 10) : 1;
+          if (!Number.isFinite(shares) || shares <= 0) { skipped++; return; } // 略過 0 股或空白
+          const name = DATA.stockMap[code] || (nameIdx >= 0 ? r[nameIdx] : "") || code;
           const ex = inventory.find(x => x.code === code);
           if (ex) ex.shares = shares; else inventory.push({ code, name, shares });
           count++;
         });
+        if (!count) {
+          const where = [
+            codeIdx >= 0 ? `代號第 ${codeIdx + 1} 欄` : null,
+            nameIdx >= 0 ? `股名第 ${nameIdx + 1} 欄` : null,
+            sharesIdx >= 0 ? `股數第 ${sharesIdx + 1} 欄` : null
+          ].filter(Boolean).join("、");
+          return fail(`已找到欄位（${where}），但檔案內沒有可辨識的股票資料列`);
+        }
         save();
-        alert(`已成功匯入/更新 ${count} 筆庫存（預設 CSV 欄位順序：股號,股名,股數）`);
-      };
-      reader.readAsText(file, "utf-8");
+        let msg = `成功匯入 ${count} 檔股票`;
+        if (skipped) msg += `，略過 ${skipped} 筆非資料或零股數列`;
+        if (sharesIdx < 0) msg += "（未找到股數/餘額欄位，以 1 股匯入）";
+        alert(msg);
+      }).catch(err => fail(err && err.message ? err.message : "無法讀取檔案"));
     }
     function removeStock(code) { inventory = inventory.filter(x => x.code !== code); save(); }
     function markBought(code, name) { if (!inventory.find(x => x.code === code)) { inventory.push({ code, name, shares: 1 }); save(); } }
