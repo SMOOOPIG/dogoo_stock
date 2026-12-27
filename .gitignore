@@ -1,0 +1,18 @@
+# Python 暫存
+__pycache__/
+*.pyc
+*.pyo
+
+# 機密與本機設定（勿上傳）
+.env
+
+# 爬蟲暫存與瀏覽器登入狀態（內含登入 Cookie，不可上傳）
+raw_*.html
+browser_profile/
+
+# 系統雜物
+.DS_Store
+Thumbs.db
+*.log
+
+# 注意：刻意「不」排除 index.html、data.js、last_notified.json（皆需進 Git 供 Pages 使用）

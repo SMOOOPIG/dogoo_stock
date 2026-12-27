@@ -1,0 +1,111 @@
+import json
+import sys
+import os
+from datetime import datetime
+import requests
+from bs4 import BeautifulSoup
+from playwright.sync_api import sync_playwright
+
+# ===== 路徑設定（固定寫在腳本同資料夾） =====
+BASE_DIR = os.path.dirname(os.path.abspath(__file__))
+OUTPUT_JS = os.path.join(BASE_DIR, "data.js")
+PROFILE_DIR = os.path.join(BASE_DIR, "browser_profile")
+
+URL_PURCHASABLE = "https://www.dagoo.tw/purchasable-item-list"
+# 若你有「目前可委託列表」的網址，直接替換下方 URL
+URL_DELEGABLE = "https://www.dagoo.tw/delegable-item-list"
+
+def fetch_stock_map():
+    """從證交所/櫃買抓取基本股號股名對照"""
+    stock_map = {}
+    try:
+        r1 = requests.get("https://openapi.twse.com.tw/v1/exchangeReport/STOCK_DAY_AVG_ALL", timeout=10)
+        for item in r1.json():
+            stock_map[item["Code"].strip()] = item["Name"].strip()
+        r2 = requests.get("https://www.tpex.org.tw/openapi/v1/tpex_mainboard_daily_close_quotes", timeout=10)
+        for item in r2.json():
+            stock_map[item["SecuritiesCompanyCode"].strip()] = item["CompanyName"].strip()
+    except Exception as e:
+        print("抓公開股名表失敗：", e)
+    return stock_map
+
+def login_mode():
+    """手動登入模式：開啟視窗讓你登入一次大股，並把登入狀態存進 browser_profile"""
+    with sync_playwright() as p:
+        context = p.chromium.launch_persistent_context(
+            user_data_dir=PROFILE_DIR,
+            headless=False,
+        )
+        page = context.pages[0] if context.pages else context.new_page()
+        page.goto(URL_PURCHASABLE)
+        print("=========================================")
+        print("請在跳出的瀏覽器視窗中完成【大股】登入。")
+        print("確認看得到「可買進列表」後，回到這裡按 Enter 結束並儲存狀態...")
+        print("=========================================")
+        input()
+        context.close()
+    print("登入狀態已儲存至 browser_profile 資料夾！")
+
+def scrape_dagoo():
+    """背景靜默抓取大股頁面"""
+    purchasable = []
+    delegable = []
+    with sync_playwright() as p:
+        context = p.chromium.launch_persistent_context(
+            user_data_dir=PROFILE_DIR,
+            headless=True,
+        )
+        page = context.pages[0] if context.pages else context.new_page()
+
+        # 1. 抓可買進列表
+        page.goto(URL_PURCHASABLE, wait_until="networkidle", timeout=30000)
+        html_p = page.content()
+        if "登出" not in html_p:
+            print("【警告】登入狀態似乎已過期，請執行：python update_dagoo.py --login")
+        else:
+            soup = BeautifulSoup(html_p, "html.parser")
+            # 備註：此處會把頁面抓到的原始文字先存一份 raw_p.html，方便你對照選擇器
+            with open(os.path.join(BASE_DIR, "raw_purchasable.html"), "w", encoding="utf-8") as f:
+                f.write(html_p)
+            print("已成功抓取可買進列表頁面（已存成 raw_purchasable.html 供檢查）")
+
+        context.close()
+    return purchasable, delegable
+
+def main():
+    if "--login" in sys.argv:
+        login_mode()
+        return
+
+    stock_map = fetch_stock_map()
+    p_live, d_live = scrape_dagoo()
+
+    # 若尚未完成網頁解析器，先保留已知基準資料不讓面板空白
+    purchasable = p_live or [
+        {"code": "6698", "name": "旭輝應材", "extra": True, "gift": "未確定(2026:全家禮物卡35元)", "lastBuy": "26/12/28", "start": "27/01/14", "cond": "-"},
+        {"code": "2891", "name": "中信金", "extra": True, "gift": "未確定(2026:琉璃工房牡丹花開碗盤組)", "lastBuy": "27/02/01", "start": "27/02/25", "cond": "-"},
+        {"code": "1711", "name": "永光", "extra": False, "gift": "未確定(2026:全家禮物卡35元)", "lastBuy": "27/03/24", "start": "27/04/27", "cond": "身分證、健保卡、駕照"},
+    ]
+    delegable = d_live or [
+        {"code": "1310", "name": "台苯", "gift": "神守精華膠囊", "deadline": "27/01/09", "cond": "需身分證", "price": 3, "fee": 16},
+        {"code": "1591", "name": "駿吉", "gift": "全家禮物卡50元", "deadline": "26/12/27", "cond": "無", "price": 38, "fee": 9},
+        {"code": "3540", "name": "曜越", "gift": "統一商品卡50元", "deadline": "26/12/27", "cond": "無", "price": 37, "fee": 9},
+        {"code": "1449", "name": "佳和", "gift": "佳和口罩", "deadline": "26/12/27", "cond": "無", "price": 1, "fee": 16},
+    ]
+
+    for s in purchasable + delegable:
+        stock_map[s["code"]] = s["name"]
+
+    payload = {
+        "updatedAt": datetime.now().strftime("%Y/%m/%d %H:%M"),
+        "stockMap": stock_map,
+        "purchasable": purchasable,
+        "delegable": delegable,
+    }
+
+    with open(OUTPUT_JS, "w", encoding="utf-8") as f:
+        f.write(f"window.DAGOO_DATA = {json.dumps(payload, ensure_ascii=False, indent=2)};\n")
+    print(f"已更新 data.js（對照表共 {len(stock_map)} 檔）")
+
+if __name__ == "__main__":
+    main()

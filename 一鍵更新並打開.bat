@@ -1,0 +1,6 @@
+@echo off
+chcp 65001 >nul
+echo 正在更新大股股東紀念品資料...
+python update_dagoo.py
+echo 更新完成！正在打開網頁...
+start "" "%~dp0index.html"
