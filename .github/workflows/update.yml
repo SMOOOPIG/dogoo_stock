@@ -27,26 +27,15 @@ jobs:
           pip install -r requirements.txt
           playwright install --with-deps chromium
 
-      - name: 還原瀏覽器登入狀態
+      - name: 還原登入狀態 (state.json)
         env:
-          BROWSER_PROFILE_ZIP_B64: ${{ secrets.BROWSER_PROFILE_ZIP_B64 }}
+          AUTH_STATE_JSON: ${{ secrets.AUTH_STATE_JSON }}
         run: |
-          python -c "
-          import base64, io, os, zipfile
-          data = os.environ.get('BROWSER_PROFILE_ZIP_B64', '').strip()
-          if data:
-              os.makedirs('browser_profile', exist_ok=True)
-              with zipfile.ZipFile(io.BytesIO(base64.b64decode(data))) as z:
-                  z.extractall('browser_profile')
-              print('已還原 browser_profile 登入狀態！')
-          else:
-              print('未設定 BROWSER_PROFILE_ZIP_B64，略過還原。')
-          "
+          python -c "import os; open('state.json', 'w', encoding='utf-8').write(os.environ.get('AUTH_STATE_JSON', ''))"
 
       - name: Run updater
         env:
           DISCORD_WEBHOOK_URL: ${{ secrets.DISCORD_WEBHOOK_URL }}
-          # 若在 repo Variables 設了 PAGES_URL 就會帶入；沒設則腳本自動用佔位文字
           PAGES_URL: ${{ vars.PAGES_URL }}
         run: python update_dagoo.py
 
