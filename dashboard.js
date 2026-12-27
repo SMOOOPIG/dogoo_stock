@@ -1474,7 +1474,7 @@
     loadLocal();
     buildShell();
     var navBtn = document.getElementById("nav-dashboard");
-    if (navBtn) { navBtn.style.display = ""; }
+    if (navBtn) { navBtn.style.display = "inline-block"; } /* 覆寫行內 display:none，明確顯示按鈕 */
     window.PortfolioDashboard = {
       activate: function () {
         var ready = typeof Chart !== "undefined";
