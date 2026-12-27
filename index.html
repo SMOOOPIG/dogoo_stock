@@ -37,10 +37,18 @@
     .badge-green { background: #dcfce7; color: var(--success); }
     .badge-orange { background: #fef3c7; color: var(--warning); }
     .badge-gray { background: #f3f4f6; color: var(--muted); }
+    .main-nav { display: flex; gap: 8px; margin-bottom: 16px; flex-wrap: wrap; }
+    .nav-btn { padding: 9px 18px; border: 1px solid var(--border); background: #fff; color: var(--muted); font-size: 14px; font-weight: 700; border-radius: 999px; cursor: pointer; }
+    .nav-btn.active { background: var(--primary); border-color: var(--primary); color: #fff; }
+    #nav-dashboard { display: none; }
   </style>
 </head>
 <body>
-  <div class="container">
+  <nav class="main-nav">
+    <button class="nav-btn active" onclick="switchSystem('souvenir', this)">股東紀念品追蹤</button>
+    <button class="nav-btn" id="nav-dashboard" onclick="switchSystem('dashboard', this)" style="display:none">台美股資產儀表板</button>
+  </nav>
+  <div class="container" id="sys-souvenir">
     <header>
       <h1>零股股東紀念品追蹤面板</h1>
       <span class="date-badge" id="updated-at">資料更新：讀取中...</span>
@@ -105,6 +113,11 @@
       </div>
     </div>
   </div>
+
+  <section id="sys-dashboard" class="pd-root" style="display:none"></section>
+
+  <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.1/dist/chart.umd.min.js" defer></script>
+  <script src="dashboard.js" defer></script>
 
   <script>
     const DATA = window.DAGOO_DATA || { updatedAt: "尚未執行 update_dagoo.py", stockMap: {}, purchasable: [], delegable: [] };
@@ -262,6 +275,12 @@
     }
     function removeStock(code) { inventory = inventory.filter(x => x.code !== code); save(); }
     function markBought(code, name) { if (!inventory.find(x => x.code === code)) { inventory.push({ code, name, shares: 1 }); save(); } }
+    function switchSystem(name, btn) {
+      document.getElementById("sys-souvenir").style.display = name === "souvenir" ? "" : "none";
+      document.getElementById("sys-dashboard").style.display = name === "dashboard" ? "" : "none";
+      document.querySelectorAll(".main-nav .nav-btn").forEach(b => b.classList.toggle("active", b === btn));
+      if (name === "dashboard" && window.PortfolioDashboard && window.PortfolioDashboard.activate) window.PortfolioDashboard.activate();
+    }
 
     function render() {
       const invSet = new Set(inventory.map(x => x.code));
@@ -353,6 +372,11 @@
         clearTimeout(pushTimer);
         pushTimer = 0;
         writeCloud(window.DagooApp.getInventory());
+      }
+      if (user && pReady && pTimer) {
+        clearTimeout(pTimer);
+        pTimer = 0;
+        if (window.PortfolioData && window.PortfolioData.export) writePortfolio(window.PortfolioData.export());
       }
     });
 
@@ -451,9 +475,16 @@
           pendingDirty = false;
           syncFailed();
         });
+        portfolioSync().then(watchPortfolio).catch(err => {
+          console.error("[Firestore] portfolio 初始同步失敗", err);
+          pReady = true; pDirty = false;
+          pfSetStatus("雲端同步失敗", "pd-badge-red");
+        });
       } else {
         pushSeq++; // 作廢登出前仍在途中的寫入回呼
         pendingDirty = false;
+        pSeq++; pDirty = false; pReady = false;
+        if (pUnsub) { pUnsub(); pUnsub = null; }
         loginBtn.style.display = "";
         logoutBtn.style.display = "none";
         emailEl.textContent = "";
@@ -466,7 +497,72 @@
       alert("Google 登入失敗：" + (err.message || err.code || err));
     });
 
-    window.DagooCloud = { ready: true, push };
+    /* ===== 台美股持股同步（users/{uid}/portfolio/data，與紀念品 inventory 分開儲存）===== */
+    let pUnsub = null, pTimer = 0, pSeq = 0, pReady = false, pDirty = false;
+    const pDoc = () => doc(db, "users", user.uid, "portfolio", "data");
+    function pfSetStatus(text, cls) {
+      const el = document.getElementById("pf-sync-status");
+      if (el) { el.textContent = text; el.className = "pd-badge " + cls; }
+    }
+    function writePortfolio(data) {
+      const seq = ++pSeq;
+      pfSetStatus("同步中…", "pd-badge-orange");
+      const payload = JSON.parse(JSON.stringify(data)); // 移除 undefined 欄位（Firestore 不接受）
+      payload.updatedAt = serverTimestamp();
+      return setDoc(pDoc(), payload)
+        .then(() => { if (seq === pSeq) pfSetStatus("已同步至雲端", "pd-badge-green"); })
+        .catch(err => {
+          console.error("[Firestore] portfolio 寫入失敗", err);
+          if (seq === pSeq) pfSetStatus("雲端同步失敗", "pd-badge-red");
+        });
+    }
+    function pushPortfolio(data) {
+      if (!user || !pReady) { if (user) pDirty = true; return; }
+      clearTimeout(pTimer);
+      pTimer = setTimeout(() => { pTimer = 0; writePortfolio(data); }, 600);
+    }
+    function watchPortfolio() {
+      if (pUnsub) { pUnsub(); pUnsub = null; }
+      pUnsub = onSnapshot(pDoc(), snap => {
+        if (!snap.exists() || snap.metadata.hasPendingMutations) { return; } // 忽略自己剛寫入的回音
+        if (window.PortfolioData && window.PortfolioData.applyRemote) window.PortfolioData.applyRemote(snap.data());
+      }, err => {
+        console.error("[Firestore] portfolio 即時同步失敗", err);
+        pfSetStatus("雲端同步失敗", "pd-badge-red");
+      });
+    }
+    async function portfolioSync() {
+      const uid = user.uid, alive = () => user && user.uid === uid;
+      pfSetStatus("同步中…", "pd-badge-orange");
+      const snap = await getDoc(pDoc());
+      if (!alive()) return;
+      const local = window.PortfolioData ? window.PortfolioData.export() : null;
+      if (snap.exists()) {
+        const cloudH = Array.isArray(snap.data().holdings) ? snap.data().holdings : [];
+        if (pDirty && local && Array.isArray(local.holdings)) {
+          // 初始同步前本地已有變更 → union merge：以雲端為基底，追加本地獨有標的
+          const keys = new Set(cloudH.map(x => ((x && x.market) || "TW") + ":" + ((x && x.symbol) || "")));
+          const extra = local.holdings.filter(x => !keys.has(x.market + ":" + x.symbol));
+          const merged = extra.length ? cloudH.concat(extra) : cloudH;
+          if (extra.length) {
+            if (!alive()) return;
+            await writePortfolio({ holdings: merged, settings: snap.data().settings || local.settings });
+          }
+          if (!alive()) return;
+          if (window.PortfolioData.applyRemote) window.PortfolioData.applyRemote({ holdings: merged, settings: snap.data().settings || local.settings });
+        } else if (window.PortfolioData && window.PortfolioData.applyRemote) {
+          window.PortfolioData.applyRemote(snap.data());
+        }
+      } else if (local && Array.isArray(local.holdings) && local.holdings.length) {
+        if (!alive()) return;
+        await writePortfolio(local); // 雲端尚無資料 → 上傳本地持股當初始資料
+      }
+      if (!alive()) return;
+      pReady = true; pDirty = false;
+      pfSetStatus("已同步至雲端", "pd-badge-green");
+    }
+
+    window.DagooCloud = { ready: true, push, pushPortfolio };
   </script>
 </body>
 </html>

@@ -4,12 +4,14 @@
 
 - GitHub 倉庫：SMOOOPIG/dogoo_stock（以 GitHub Pages 部署）
 - 部署網址：https://smooopig.github.io/dogoo_stock/
+- 頂部主導覽列切換兩大系統：「股東紀念品追蹤」（淺色）與「台美股資產儀表板」（Dark UI，由 `dashboard.js` 自包含模組動態建構）
 
 ## 專案結構
 
 | 檔案 / 目錄 | 說明 |
 | --- | --- |
 | `index.html` | 前端介面，讀取 `data.js`；使用者持股存於瀏覽器 `localStorage`，登入 Google 後透過 Firebase Firestore（`users/{uid}/inventory/data`，SDK 由 gstatic CDN 載入）雲端同步 |
+| `dashboard.js` | 台美股資產儀表板（Chart.js CDN，響應式 Dark UI）：資料介面 `window.PortfolioData`（目前為擬真示範資料，之後可接 `market_data.js`）；持股存於 localStorage key `dagoo_portfolio`，登入後同步至 Firestore `users/{uid}/portfolio/data`（與紀念品 inventory 分開） |
 | `update_dagoo.py` | Playwright 爬蟲與 Discord 推播，更新 `data.js` 與 `last_notified.json` |
 | `.github/workflows/update.yml` | GitHub Actions：每天台灣時間 08:30（cron `30 0 * * *` UTC）自動執行 |
 | `data.js` / `last_notified.json` | 由爬蟲自動更新，會與手動修改產生衝突（見下方規範 2） |
