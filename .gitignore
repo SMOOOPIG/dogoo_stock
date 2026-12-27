@@ -18,3 +18,5 @@ Thumbs.db
 # 注意：刻意「不」排除 index.html、data.js、last_notified.json（皆需進 Git 供 Pages 使用）
 
 state.json
+
+一鍵續命並複製憑證.bat
