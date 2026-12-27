@@ -239,7 +239,7 @@
     if (!HIST[symbol]) {
       var rng = mulberry32(hashCode("px:" + symbol));
       var vol = 0.012 + rng() * 0.014;
-      var drift = 0.0004 + rng() * 0.0008;
+      var drift = -0.0006 + rng() * 0.0014; /* 約半數標的現價低於其高點，讓高點百分比擬真 */
       var p = new Array(N_DAYS);
       p[N_DAYS - 1] = lastPrice;
       if (N_DAYS > 1) { p[N_DAYS - 2] = lastPrice / (1 + dayPct / 100); }
@@ -887,22 +887,57 @@
     Chart.defaults.font.family = "Microsoft JhengHei, system-ui, sans-serif";
     Chart.__pdThemed = true;
   }
+  function setFallback(box, text) {
+    var wrap = box.parentNode;
+    if (!wrap) { return; }
+    var fb = wrap.querySelector(".pd-fallback");
+    if (!fb) {
+      fb = document.createElement("div");
+      fb.className = "pd-fallback";
+      wrap.appendChild(fb);
+    }
+    fb.textContent = text;
+  }
+  /* Chart.js 改為需要時才載入：避免 CDN 卡住時拖延整個 dashboard.js 的執行 */
+  function loadChartLib(done) {
+    if (typeof Chart !== "undefined") { done(true); return; }
+    if (window.__pdChartFailed) { done(false); return; }
+    if (window.__pdChartQueue) { window.__pdChartQueue.push(done); return; }
+    window.__pdChartQueue = [done];
+    var s = document.createElement("script");
+    s.src = "https://cdn.jsdelivr.net/npm/chart.js@4.4.1/dist/chart.umd.min.js";
+    s.onload = function () {
+      (window.__pdChartQueue || []).forEach(function (f) { f(true); });
+      window.__pdChartQueue = null;
+    };
+    s.onerror = function () {
+      window.__pdChartFailed = true;
+      (window.__pdChartQueue || []).forEach(function (f) { f(false); });
+      window.__pdChartQueue = null;
+    };
+    document.head.appendChild(s);
+  }
   function mkChart(id, cfg) {
     var box = document.getElementById(id);
     if (!box) { return null; }
     if (typeof Chart === "undefined") {
-      var wrap = box.parentNode;
-      if (wrap && !wrap.querySelector(".pd-fallback")) {
-        var fb = document.createElement("div");
-        fb.className = "pd-fallback";
-        fb.textContent = "圖表庫（Chart.js CDN）載入失敗，卡片與表格仍可使用";
-        wrap.appendChild(fb);
-      }
+      setFallback(box, window.__pdChartFailed ? "圖表庫載入失敗（CDN 不可達），卡片與表格仍可使用" : "圖表載入中…");
       return null;
+    }
+    var wrap2 = box.parentNode;
+    if (wrap2) {
+      var old = wrap2.querySelector(".pd-fallback");
+      if (old && old.parentNode) { old.parentNode.removeChild(old); }
     }
     if (charts[id]) { charts[id].destroy(); delete charts[id]; }
     themeCharts();
-    charts[id] = new Chart(box.getContext("2d"), cfg);
+    try {
+      charts[id] = new Chart(box.getContext("2d"), cfg);
+    } catch (err) {
+      console.error("[dashboard] 圖表初始化失敗:", id, err);
+      setFallback(box, "此圖表初始化失敗，其餘功能不受影響");
+      return null;
+    }
     return charts[id];
   }
   function moneyTick(v) {
@@ -1293,10 +1328,10 @@
       "<th data-key='q'>近一季 " + (state.sortKey === "q" ? (state.sortDir < 0 ? "▼" : "▲") : "") + "</th>" +
       "</tr></thead><tbody>";
     rows.forEach(function (r) {
-      html.push("<tr><td><b style='color:#fff;'>" + esc(r.h.symbol) + "</b> <span class='pd-mkt " + (r.h.market === "TW" ? "pd-mkt-tw" : "pd-mkt-us") + "'>" + r.h.market + "</span></td>" +
+      html += "<tr><td><b style='color:#fff;'>" + esc(r.h.symbol) + "</b> <span class='pd-mkt " + (r.h.market === "TW" ? "pd-mkt-tw" : "pd-mkt-us") + "'>" + r.h.market + "</span></td>" +
         "<td>" + esc(r.h.name) + "</td>" +
         "<td class='" + pctCls(r.dayPct) + "'>" + esc(fmtPct(r.dayPct, { forceSign: true })) + "</td>" +
-        "<td class='" + pctCls(r.qPct) + "'>" + esc(fmtPct(r.qPct, { forceSign: true })) + "</td></tr>");
+        "<td class='" + pctCls(r.qPct) + "'>" + esc(fmtPct(r.qPct, { forceSign: true })) + "</td></tr>";
     });
     html += "</tbody></table>";
     document.getElementById("pd-perf-table").innerHTML = html;
@@ -1442,7 +1477,11 @@
     if (navBtn) { navBtn.style.display = ""; }
     window.PortfolioDashboard = {
       activate: function () {
+        var ready = typeof Chart !== "undefined";
         renderTab(state.tab);
+        if (!ready && !window.__pdChartFailed) {
+          loadChartLib(function (ok) { if (ok) { renderTab(state.tab); } });
+        }
       }
     };
   }
