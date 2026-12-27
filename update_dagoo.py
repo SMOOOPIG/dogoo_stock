@@ -126,6 +126,8 @@ def login_mode():
         print("=========================================")
         input()
         context.close()
+        if browser:
+            browser.close()
     print("登入狀態已儲存至 browser_profile 資料夾！")
 
 
@@ -133,12 +135,19 @@ def scrape_dagoo():
     """背景靜默抓取大股頁面"""
     purchasable = []
     delegable = []
+    state_file = os.path.join(BASE_DIR, "state.json")
     with sync_playwright() as p:
-        context = p.chromium.launch_persistent_context(
-            user_data_dir=PROFILE_DIR,
-            headless=True,
-        )
-        page = context.pages[0] if context.pages else context.new_page()
+        browser = None
+        if os.path.exists(state_file) and os.path.getsize(state_file) > 10:
+            browser = p.chromium.launch(headless=True)
+            context = browser.new_context(storage_state=state_file)
+            page = context.new_page()
+        else:
+            context = p.chromium.launch_persistent_context(
+                user_data_dir=PROFILE_DIR,
+                headless=True,
+            )
+            page = context.pages[0] if context.pages else context.new_page()
 
         # 1. 抓可買進列表
         page.goto(URL_PURCHASABLE, wait_until="networkidle", timeout=30000)
@@ -153,6 +162,8 @@ def scrape_dagoo():
             print("已成功抓取可買進列表頁面（已存成 raw_purchasable.html 供檢查）")
 
         context.close()
+        if browser:
+            browser.close()
     return purchasable, delegable
 
 
