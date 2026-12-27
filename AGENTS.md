@@ -9,7 +9,7 @@
 
 | 檔案 / 目錄 | 說明 |
 | --- | --- |
-| `index.html` | 前端介面，讀取 `data.js`；使用者持股存於瀏覽器 `localStorage` |
+| `index.html` | 前端介面，讀取 `data.js`；使用者持股存於瀏覽器 `localStorage`，登入 Google 後透過 Firebase Firestore（`users/{uid}/inventory/data`，SDK 由 gstatic CDN 載入）雲端同步 |
 | `update_dagoo.py` | Playwright 爬蟲與 Discord 推播，更新 `data.js` 與 `last_notified.json` |
 | `.github/workflows/update.yml` | GitHub Actions：每天台灣時間 08:30（cron `30 0 * * *` UTC）自動執行 |
 | `data.js` / `last_notified.json` | 由爬蟲自動更新，會與手動修改產生衝突（見下方規範 2） |
