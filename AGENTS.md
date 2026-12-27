@@ -1,0 +1,28 @@
+# AGENTS.md — 專案結構與安全規範
+
+## 倉庫概要
+
+- GitHub 倉庫：SMOOOPIG/dogoo_stock（以 GitHub Pages 部署）
+- 部署網址：https://smooopig.github.io/dogoo_stock/
+
+## 專案結構
+
+| 檔案 / 目錄 | 說明 |
+| --- | --- |
+| `index.html` | 前端介面，讀取 `data.js`；使用者持股存於瀏覽器 `localStorage` |
+| `update_dagoo.py` | Playwright 爬蟲與 Discord 推播，更新 `data.js` 與 `last_notified.json` |
+| `.github/workflows/update.yml` | GitHub Actions：每天台灣時間 08:30（cron `30 0 * * *` UTC）自動執行 |
+| `data.js` / `last_notified.json` | 由爬蟲自動更新，會與手動修改產生衝突（見下方規範 2） |
+
+## 認證與推播機密
+
+機密全部存放於 GitHub Secrets，本機不得保存：
+
+- `AUTH_STATE_JSON`：Actions 執行時還原成 `state.json`（Playwright 登入狀態，內含 Cookie）
+- `DISCORD_WEBHOOK_URL`：Discord 推播用 Webhook
+
+## 安全規範（必讀）
+
+1. **絕不可**要求、讀取、修改或提交 `state.json`、`browser_profile`、`一鍵續命並複製憑證.bat` 或任何 Webhook/Cookie 機密。這些檔案已列入 `.gitignore`，保持現狀即可。
+2. 每次修改完成並要推送到 GitHub 時，務必先執行 `git pull --rebase origin main` 再 `git push`，避免與 GitHub Actions 自動更新的 `data.js` 產生衝突。
+3. 不可破壞 `.github/workflows/update.yml` 裡的 `state.json` 還原步驟（即使用 `AUTH_STATE_JSON` 寫出 `state.json` 的那一個 step）。
