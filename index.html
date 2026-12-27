@@ -4,7 +4,7 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>零股股東紀念品追蹤面板</title>
-  <link rel="icon" href="data:," />
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='14' fill='%232563eb'/%3E%3Cpath d='M13 41 L26 27 L34 33 L51 17' stroke='white' stroke-width='5' fill='none' stroke-linecap='round' stroke-linejoin='round'/%3E%3Ccircle cx='51' cy='17' r='4.5' fill='white'/%3E%3C/svg%3E" />
   <script src="data.js"></script>
   <style>
     :root { --bg:#f4f6f9; --card:#fff; --text:#1f2937; --muted:#6b7280; --primary:#2563eb; --danger:#dc2626; --success:#16a34a; --warning:#d97706; --border:#e5e7eb; }
@@ -83,6 +83,9 @@
           <input type="file" accept=".csv" style="display:none" onchange="importCSV(event)" />
         </label>
       </form>
+      <div class="toolbar">
+        <input type="text" id="in-search" placeholder="🔍 即時搜尋股號／股名" oninput="render()" style="width:280px" />
+      </div>
       <datalist id="list-codes"></datalist>
       <datalist id="list-names"></datalist>
       <div class="table-wrap">
@@ -273,6 +276,16 @@
       }).catch(err => fail(err && err.message ? err.message : "無法讀取檔案"));
     }
     function removeStock(code) { inventory = inventory.filter(x => x.code !== code); save(); }
+    function editShares(code) {
+      const item = inventory.find(x => x.code === code);
+      if (!item) return;
+      const input = prompt(`修改「${item.code} ${item.name}」持有股數：`, item.shares);
+      if (input === null) return;
+      const n = parseInt(String(input).replace(/,/g, "").trim(), 10);
+      if (!Number.isFinite(n) || n <= 0) return alert("請輸入大於 0 的整數股數");
+      item.shares = n;
+      save(); // 同步 localStorage 與雲端
+    }
     function markBought(code, name) { if (!inventory.find(x => x.code === code)) { inventory.push({ code, name, shares: 1 }); save(); } }
     function switchSystem(name, btn) {
       document.getElementById("sys-souvenir").style.display = name === "souvenir" ? "" : "none";
@@ -287,11 +300,13 @@
       document.getElementById("kpi-missing").textContent = DATA.purchasable.filter(p => !invSet.has(p.code)).length;
       document.getElementById("kpi-delegate").textContent = DATA.delegable.filter(d => invSet.has(d.code)).length;
 
-      document.getElementById("tbody-inventory").innerHTML = inventory.map(i => `
+      const q = (document.getElementById("in-search").value || "").trim().toLowerCase();
+      const shown = inventory.filter(i => !q || i.code.toLowerCase().includes(q) || (i.name || "").toLowerCase().includes(q));
+      document.getElementById("tbody-inventory").innerHTML = shown.map(i => `
         <tr><td><strong>${i.code}</strong></td><td>${i.name}</td><td>${i.shares} 股</td>
         <td>${DATA.delegable.some(d => d.code === i.code) ? '<span class="badge badge-red">可委託投票</span>' : '<span class="badge badge-green">已持有</span>'}</td>
-        <td><button class="btn btn-danger" onclick="removeStock('${i.code}')">刪除</button></td></tr>
-      `).join("");
+        <td><button class="btn" style="background:#e5e7eb;color:#111827;" onclick="editShares('${i.code}')">編輯</button> <button class="btn btn-danger" onclick="removeStock('${i.code}')">刪除</button></td></tr>
+      `).join("") || (inventory.length ? `<tr><td colspan="5" style="color:var(--muted)">沒有符合「${q}」的股票</td></tr>` : "");
 
       const missOnly = document.getElementById("chk-missing").checked;
       document.getElementById("tbody-purchasable").innerHTML = DATA.purchasable

@@ -37,11 +37,18 @@
     ".pd-tab.active{background:linear-gradient(135deg,#3b82f6,#6366f1);border-color:transparent;color:#fff;}",
     ".pd-pane{display:none;}",
     ".pd-pane.active{display:block;}",
+    ".pd-tabhint{background:linear-gradient(160deg,#16203a,#111827);border:1px solid #263352;border-radius:10px;padding:9px 14px;font-size:13px;color:#aebbd6;margin-bottom:12px;}",
+    ".pd-toggle{display:inline-flex;align-items:center;gap:6px;background:#131a2b;border:1px solid #232d45;border-radius:999px;padding:5px 12px;font-size:12px;font-weight:700;color:#8ea0bf;cursor:pointer;user-select:none;}",
+    ".pd-toggle input{accent-color:#3b82f6;cursor:pointer;margin:0;}",
+    ".pd-cost-warn{background:rgba(255,170,60,.12);color:#ffaa3c;border:1px solid rgba(255,170,60,.35);border-radius:8px;padding:6px 10px;font-size:12px;margin-bottom:8px;}",
+    ".pd-light-big{font-size:22px;font-weight:800;}",
+    ".pd-light-note{font-size:13px;color:#b9c6dd;line-height:1.8;margin-top:6px;}",
     ".pd-kpis{display:grid;grid-template-columns:repeat(auto-fit,minmax(215px,1fr));gap:12px;margin-bottom:14px;}",
     ".pd-kpi{background:#111827;border:1px solid #1f2a44;border-radius:14px;padding:14px 16px;}",
     ".pd-kpi-label{font-size:12px;color:#7c8db0;}",
     ".pd-kpi-value{font-size:23px;font-weight:800;margin-top:4px;color:#fff;}",
     ".pd-kpi-sub{font-size:12px;margin-top:4px;color:#7c8db0;}",
+    ".pd-kpi-pct{font-size:13px;font-weight:700;opacity:.9;margin-left:3px;}",
     ".up{color:#ff5c5c;}.down{color:#2fd18a;}.muted{color:#7c8db0;}",
     ".pd-grid{display:grid;gap:14px;}",
     ".pd-grid-2{grid-template-columns:1fr 1fr;}",
@@ -269,6 +276,65 @@
     return BENCH[key];
   }
 
+  /* ---------------- 大盤溫度（Mock 示範資料，待接真實盤後 API） ---------------- */
+  var MARKET = null;
+  function marketData() {
+    if (MARKET) { return MARKET; }
+    var rng = mulberry32(hashCode("market:mock"));
+    var taiex = new Array(N_DAYS), tpex = new Array(N_DAYS), margin = new Array(N_DAYS);
+    var t = 22500, x = 245, mr = 168;
+    for (var i = 0; i < N_DAYS; i++) {
+      var r1 = (rng() + rng() + rng() - 1.5) * 0.011 + 0.0004;
+      var r2 = (rng() + rng() + rng() - 1.5) * 0.013 + 0.0005;
+      t = Math.max(8000, t * (1 + r1));
+      x = Math.max(60, x * (1 + r2));
+      mr = clamp(mr + (rng() - 0.48) * 2.2, 128, 185);
+      taiex[i] = Math.round(t * 10) / 10;
+      tpex[i] = Math.round(x * 100) / 100;
+      margin[i] = Math.round(mr * 10) / 10;
+    }
+    var inst = [];
+    for (var j = 0; j < 30; j++) {
+      var d = DATES[N_DAYS - 30 + j];
+      inst.push({
+        date: (d.getMonth() + 1) + "/" + d.getDate(),
+        foreign: Math.round((rng() * 420 - 210) * 10) / 10,
+        trust: Math.round((rng() * 90 - 40) * 10) / 10,
+        dealer: Math.round((rng() * 70 - 32) * 10) / 10
+      });
+    }
+    MARKET = { taiex: taiex, tpex: tpex, margin: margin, institutions: inst };
+    return MARKET;
+  }
+  function marketSignal() {
+    var mk = marketData();
+    var ma20 = 0;
+    for (var i = N_DAYS - 20; i < N_DAYS; i++) { ma20 += mk.taiex[i]; }
+    ma20 = ma20 / 20;
+    var last = mk.taiex[N_DAYS - 1];
+    var above = last >= ma20;
+    var mLast = mk.margin[N_DAYS - 1];
+    var three = 0;
+    mk.institutions.slice(-3).forEach(function (r) { three += r.foreign + r.trust + r.dealer; });
+    three = Math.round(three * 10) / 10;
+    var score = (above ? 1 : -1) + (mLast >= 165 ? 1 : (mLast >= 150 ? 0 : -1)) + (three > 0 ? 1 : (three < -150 ? -1 : 0));
+    var light, color, note;
+    if (score >= 2) {
+      light = "🟢 綠燈（市場偏多）"; color = C_DOWN;
+      note = "大盤站在 20 日均線之上，融資維持率安全，法人近期偏買。氣氛偏多，照自己的節奏追蹤就好，不必急著動作。";
+    } else if (score >= 0) {
+      light = "🟡 黃燈（中性觀望）"; color = C_WARN;
+      note = "大盤位置、融資維持率、法人動向沒有一致方向。建議先觀望，等訊號更清楚再說。";
+    } else {
+      light = "🔴 紅燈（市場警戒）"; color = C_UP;
+      note = "大盤轉弱或融資維持率接近警戒區，法人偏賣。市場氣氛偏空，留意大跌與追繳風險，現金留多一點。";
+    }
+    var marginNote = mLast < 150
+      ? "⚠️ 融資維持率 " + mLast + "%，已低於 150% 警戒線。"
+      : (mLast < 165 ? "融資維持率 " + mLast + "%，在 150%～165% 觀察區。" : "融資維持率 " + mLast + "%，高於 165% 安全區。");
+    return { light: light, color: color, note: note, marginNote: marginNote, above: above, ma20: Math.round(ma20), three: three, margin: mLast };
+  }
+
   /* =============================================================
      狀態與資料層（window.PortfolioData）
      ============================================================= */
@@ -276,6 +342,7 @@
   var state = {
     holdings: [],
     currency: "TWD",
+    hideOneShare: false,
     range: "m",
     bench: "TAIEX",
     revSym: null,
@@ -310,6 +377,7 @@
         if (obj && Array.isArray(obj.holdings)) {
           state.holdings = sanitizeHoldings(obj.holdings);
           if (obj.settings && obj.settings.currency) { state.currency = obj.settings.currency === "USD" ? "USD" : "TWD"; }
+          if (obj.settings && typeof obj.settings.hideOneShare === "boolean") { state.hideOneShare = obj.settings.hideOneShare; }
           return;
         }
       }
@@ -317,7 +385,7 @@
     state.holdings = seedHoldings();
   }
   function exportData() {
-    return { holdings: JSON.parse(JSON.stringify(state.holdings)), settings: { currency: state.currency } };
+    return { holdings: JSON.parse(JSON.stringify(state.holdings)), settings: { currency: state.currency, hideOneShare: !!state.hideOneShare } };
   }
   function persist(skipCloud) {
     try { localStorage.setItem(LS_KEY, JSON.stringify(exportData())); } catch (e) { /* 私密模式容錯 */ }
@@ -334,11 +402,17 @@
       if (c !== state.currency) { changed = true; }
       state.currency = c;
     }
+    if (data.settings && typeof data.settings.hideOneShare === "boolean" && data.settings.hideOneShare !== state.hideOneShare) {
+      state.hideOneShare = data.settings.hideOneShare;
+      changed = true;
+    }
     if (changed) {
       if (built) {
         document.querySelectorAll("#pd-cur .pd-chip").forEach(function (x) {
           x.classList.toggle("active", x.getAttribute("data-cur") === state.currency);
         });
+        var tgl = document.getElementById("pd-hide1");
+        if (tgl) { tgl.checked = !!state.hideOneShare; }
       }
       persist(true);
       renderAll();
@@ -369,14 +443,18 @@
 
   var sigCache = null, seriesCache = null;
   function holdingsSig() {
-    return state.holdings.map(function (h) {
+    return (state.hideOneShare ? "H1|" : "") + state.holdings.map(function (h) {
       return h.market + ":" + h.symbol + ":" + h.shares + ":" + h.avgCost + ":" + h.divEst;
     }).join("|");
+  }
+  /* 「隱藏 1 股零股」開關：回傳過濾後的持股清單（全計算管線統一使用） */
+  function viewHoldings() {
+    return state.hideOneShare ? state.holdings.filter(function (h) { return h.shares !== 1; }) : state.holdings;
   }
   function buildSeries() {
     var vals = new Array(N_DAYS), twv = new Array(N_DAYS), usv = new Array(N_DAYS);
     for (var i = 0; i < N_DAYS; i++) { vals[i] = 0; twv[i] = 0; usv[i] = 0; }
-    state.holdings.forEach(function (h) {
+    viewHoldings().forEach(function (h) {
       var p = hist(h.symbol, quoteOf(h).price, quoteOf(h).dayPct);
       var f = fxOf(h);
       for (var i2 = 0; i2 < N_DAYS; i2++) {
@@ -386,7 +464,7 @@
       }
     });
     var cost = 0;
-    state.holdings.forEach(function (h) { cost += costOf(h); });
+    viewHoldings().forEach(function (h) { cost += costOf(h); });
     return { vals: vals, twv: twv, usv: usv, cost: cost };
   }
   function series() {
@@ -423,7 +501,7 @@
     };
   }
   function attribution() {
-    return state.holdings.map(function (h) {
+    return viewHoldings().map(function (h) {
       return { symbol: h.symbol, label: h.name, market: h.market, pnl: dayPnlOf(h), pct: quoteOf(h).dayPct, value: valueOf(h) };
     }).sort(function (a, b) { return b.pnl - a.pnl; });
   }
@@ -433,7 +511,7 @@
     var now = new Date();
     var buckets = {};
     var paidTotal = 0, estTotal = 0;
-    state.holdings.forEach(function (h) {
+    viewHoldings().forEach(function (h) {
       var est = h.shares * h.divEst * fxOf(h);
       if (!(est > 0)) { return; }
       estTotal += est;
@@ -489,7 +567,7 @@
   }
   function lookThrough() {
     var direct = {}, viaE = {};
-    state.holdings.forEach(function (h) {
+    viewHoldings().forEach(function (h) {
       var q = quoteOf(h);
       var v = valueOf(h);
       if (q.isEtf) {
@@ -520,7 +598,7 @@
     ];
   }
   function concentration() {
-    var rows = state.holdings.map(function (h) { return { h: h, v: valueOf(h) }; })
+    var rows = viewHoldings().map(function (h) { return { h: h, v: valueOf(h) }; })
       .sort(function (a, b) { return b.v - a.v; });
     var total = rows.reduce(function (a, r) { return a + r.v; }, 0);
     var top = rows.slice(0, 3).map(function (r) {
@@ -531,7 +609,7 @@
   }
   function sectors() {
     var m = {}, total = 0;
-    state.holdings.forEach(function (h) {
+    viewHoldings().forEach(function (h) {
       var q = quoteOf(h);
       var v = valueOf(h);
       total += v;
@@ -544,10 +622,11 @@
   function radar() {
     var s = series();
     var total = s.vals[N_DAYS - 1] || 0;
-    var n = state.holdings.length;
+    var vh = viewHoldings();
+    var n = vh.length;
     var hhi = 1;
     if (total > 0) {
-      hhi = state.holdings.reduce(function (acc, h) { var x = valueOf(h) / total; return acc + x * x; }, 0);
+      hhi = vh.reduce(function (acc, h) { var x = valueOf(h) / total; return acc + x * x; }, 0);
     }
     var dispers = n === 0 ? 5 : clamp(Math.round(30 + n * 5 - hhi * 60), 5, 99);
     var div = dividendInfo();
@@ -560,7 +639,7 @@
     var variance = rets.length ? rets.reduce(function (a, b) { return a + (b - mean) * (b - mean); }, 0) / rets.length : 0;
     var vol = Math.sqrt(variance) * Math.sqrt(252) * 100;
     var stable = clamp(Math.round(100 - vol * 2.6), 5, 99);
-    var betaSum = state.holdings.reduce(function (a, h) { return a + valueOf(h) * (quoteOf(h).beta || 1); }, 0);
+    var betaSum = vh.reduce(function (a, h) { return a + valueOf(h) * (quoteOf(h).beta || 1); }, 0);
     var beta = total > 0 ? betaSum / total : 1;
     var defend = clamp(Math.round(100 - beta * 30), 5, 99);
     var pick = 50;
@@ -612,7 +691,7 @@
     return { weeks: weeks };
   }
   function perfRows() {
-    return state.holdings.map(function (h) {
+    return viewHoldings().map(function (h) {
       var p = hist(h.symbol, quoteOf(h).price, quoteOf(h).dayPct);
       var qIdx = Math.max(0, N_DAYS - 63);
       return {
@@ -701,7 +780,9 @@
     calendarMonth: calendarMonth,
     perfRows: perfRows,
     sparkInfo: sparkInfo,
-    insights: insights
+    insights: insights,
+    market: marketData,
+    marketSignal: marketSignal
   };
 
   /* =============================================================
@@ -720,6 +801,8 @@
       "<button data-cur='TWD' class='pd-chip active'>台幣</button>",
       "<button data-cur='USD' class='pd-chip'>美元</button>",
       "</div>",
+      "<button id='pd-sync-inv' class='pd-btn'>📥 從紀念品庫存同步</button>",
+      "<label class='pd-toggle' title='把只為了紀念品買的 1 股從儀表板計算中隱藏'><input type='checkbox' id='pd-hide1'>隱藏 1 股零股</label>",
       "<button id='pd-manage' class='pd-btn pd-btn-primary'>管理持股 / 匯入</button>",
       "</div></div>",
       "<div class='pd-tabs' id='pd-tabs'>",
@@ -728,8 +811,10 @@
       "<button data-tab='fundamental' class='pd-tab'>基本面 & 股利</button>",
       "<button data-tab='health' class='pd-tab'>帳戶健檢 & 風險</button>",
       "<button data-tab='calendar' class='pd-tab'>報酬日曆 & 表現</button>",
+      "<button data-tab='market' class='pd-tab'>大盤溫度</button>",
       "</div>",
       "<div id='pd-tab-overview' class='pd-pane active'>",
+      "<div class='pd-tabhint'>💡 這頁看整體：先看「總資產市值」和「今日損益」就好（紅＝賺、綠＝賠）；圖表可用上方按鈕切換一週～一年。</div>",
       "<div class='pd-kpis' id='pd-ov-kpis'></div>",
       "<div class='pd-rangebar'>",
       "<div class='pd-chips' id='pd-range'>",
@@ -753,17 +838,20 @@
       "<div class='pd-insights' id='pd-ov-insights'></div>",
       "</div>",
       "<div id='pd-tab-attribution' class='pd-pane'>",
+      "<div class='pd-tabhint'>💡 這頁回答「今天誰在賺、誰在賠」：長條越長＝影響越大；最下面是近期該留意的事件提醒。</div>",
       "<div class='pd-grid pd-grid-2' id='pd-at-focus'></div>",
       "<div class='pd-card'><div class='pd-card-title'>今日損益來源（紅＝賺・綠＝賠，由上到下排序）</div><div class='pd-chartbox pd-tall'><canvas id='pd-at-bar'></canvas></div></div>",
       "<div class='pd-card'><div class='pd-card-title'>近期事件與提醒</div><div id='pd-at-events' class='pd-events'></div></div>",
       "</div>",
       "<div id='pd-tab-fundamental' class='pd-pane'>",
+      "<div class='pd-tabhint'>💡 這頁看公司體質：月營收連續成長＝生意變好；股利卡片告訴你一年大概能領多少現金、已經入帳多少。</div>",
       "<div class='pd-card'><div class='pd-card-title'>持股月營收與 YoY（億元）</div><div class='pd-chips' id='pd-fd-syms' style='margin-bottom:10px;'></div><div class='pd-chartbox pd-tall'><canvas id='pd-fd-rev'></canvas></div></div>",
       "<div class='pd-grid pd-grid-2'>",
       "<div class='pd-card' id='pd-fd-divcard'></div>",
       "<div class='pd-card'><div class='pd-card-title'>每月股利現金流（深色＝已入帳・淺色＝預估）</div><div class='pd-chartbox'><canvas id='pd-fd-div'></canvas></div></div>",
       "</div></div>",
       "<div id='pd-tab-health' class='pd-pane'>",
+      "<div class='pd-tabhint'>💡 這頁幫投資組合做體檢：集中度太高＝雞蛋放在同一籃；壓力測試＝大盤大跌 5% 時你可能虧多少。</div>",
       "<div class='pd-grid pd-grid-2'>",
       "<div class='pd-card'><div class='pd-card-title'>穿透 ETF 後的真實持股（前 8 大）</div><div class='pd-chartbox pd-tall'><canvas id='pd-hl-look'></canvas></div></div>",
       "<div class='pd-card'><div class='pd-card-title'>大盤下跌壓力測試（預估資產影響）</div><div class='pd-chartbox pd-tall'><canvas id='pd-hl-stress'></canvas></div></div>",
@@ -775,12 +863,23 @@
       "<div class='pd-card' id='pd-hl-notes'></div>",
       "</div></div>",
       "<div id='pd-tab-calendar' class='pd-pane'>",
+      "<div class='pd-tabhint'>💡 這頁用日曆看每天賺賠（紅＝賺、綠＝賠），最右欄是整週合計；下面表格點標題可以排序。</div>",
       "<div class='pd-card'><div class='pd-card-title-row'><div class='pd-card-title'>月度報酬日曆</div>",
       "<div class='pd-monthnav'><button id='pd-cal-prev'>◀</button><span id='pd-cal-label'></span><button id='pd-cal-next'>▶</button></div></div>",
       "<div id='pd-cal-grid'></div></div>",
       "<div class='pd-grid pd-grid-2'>",
       "<div class='pd-card'><div class='pd-card-title'>個股表現（點標題排序）</div><div id='pd-perf-table'></div></div>",
       "<div class='pd-card'><div class='pd-card-title'>股價位置與狀態（近 60 日）</div><div id='pd-sparks' class='pd-sparks'></div></div>",
+      "</div></div>",
+      "<div id='pd-tab-market' class='pd-pane'>",
+      "<div class='pd-tabhint'>💡 這頁看市場冷熱：燈號＝現在的市場氛圍（🟢偏多、🟡觀望、🔴警戒）；融資維持率跌破 150% 時要特別小心斷頭賣壓。目前為示範資料。</div>",
+      "<div class='pd-grid pd-grid-2'>",
+      "<div class='pd-card' id='pd-mk-light'></div>",
+      "<div class='pd-card'><div class='pd-card-title'>三大法人買賣超（近 30 日・億元）</div><div class='pd-chartbox pd-tall'><canvas id='pd-mk-inst'></canvas></div></div>",
+      "</div>",
+      "<div class='pd-grid pd-grid-2'>",
+      "<div class='pd-card'><div class='pd-card-title'>加權指數 & 櫃買指數（近半年）</div><div class='pd-chartbox pd-tall'><canvas id='pd-mk-index'></canvas></div></div>",
+      "<div class='pd-card'><div class='pd-card-title'>融資維持率走勢（165% 安全・150% 警戒・140% 危險）</div><div class='pd-chartbox pd-tall'><canvas id='pd-mk-margin'></canvas></div></div>",
       "</div></div>",
       "<div id='pd-modal' class='pd-modal' style='display:none;'>",
       "<div class='pd-modal-panel'>",
@@ -811,6 +910,13 @@
   }
 
   function wire() {
+    document.getElementById("pd-hide1").checked = !!state.hideOneShare;
+    document.getElementById("pd-hide1").addEventListener("change", function () {
+      state.hideOneShare = this.checked;
+      persist(false);
+      renderAll();
+    });
+    document.getElementById("pd-sync-inv").addEventListener("click", syncFromInventory);
     document.getElementById("pd-tabs").addEventListener("click", function (e) {
       var b = e.target.closest("button[data-tab]");
       if (!b) { return; }
@@ -945,8 +1051,9 @@
     var s = state.currency === "USD" ? "US$" : "NT$";
     var a = Math.abs(x);
     var sign = x < 0 ? "-" : "";
-    if (a >= 1e8) { return sign + s + (Math.round(a / 1e8 * 10) / 10) + "億"; }
-    if (a >= 1e4) { return sign + s + Math.round(a / 1e4) + "萬"; }
+    if (a >= 1e8) { return sign + s + (Math.round(a / 1e8 * 100) / 100) + "億"; }
+    if (a >= 1e6) { return sign + s + (Math.round(a / 1e4 * 10) / 10) + "萬"; }
+    if (a >= 1e4) { return sign + s + (Math.round(a / 1e4 * 100) / 100) + "萬"; }
     return sign + s + thou(a);
   }
   var TOOLTIP_MONEY = {
@@ -967,6 +1074,7 @@
     else if (tab === "attribution") { renderAttribution(); }
     else if (tab === "fundamental") { renderFundamental(); }
     else if (tab === "health") { renderHealth(); }
+    else if (tab === "market") { renderMarket(); }
     else { renderCalendarTab(); }
   }
   function renderAll() {
@@ -994,7 +1102,7 @@
     document.getElementById("pd-ov-kpis").innerHTML =
       kpiCard("總資產市值", esc(fmtMoney(dv(pd.cur))),
         "距 52 週高點 <b class='" + pctCls(offHigh) + "'>" + esc(fmtPct(offHigh)) + "</b>・高點 " + esc(fmtMoney(dv(pd.high52)))) +
-      kpiCard("今日損益", "<span class='" + pctCls(dayPnl) + "'>" + esc(fmtMoney(dayPnl, { forceSign: true })) + "（" + esc(fmtPct(dayPct, { forceSign: true })) + "）</span>",
+      kpiCard("今日損益", "<span class='" + pctCls(dayPnl) + "'>" + esc(fmtMoney(dayPnl, { forceSign: true })) + "<span class='pd-kpi-pct'>" + esc(fmtPct(dayPct, { forceSign: true })) + "</span></span>",
         "台股 " + esc(fmtMoney(dv(pd.twv[pd.twv.length - 1]))) + "・美股 " + esc(fmtMoney(dv(pd.usv[pd.usv.length - 1])))) +
       kpiCard("對比大盤（加權指數）", (lead >= 0 ? "<span class='up'>領先 " : "<span class='down'>落後 ") + esc(fmtPct(Math.abs(lead))) + "</span>",
         "投組 " + esc(fmtPct(dayPct, { forceSign: true })) + "・大盤 " + esc(fmtPct(bPct, { forceSign: true }))) +
@@ -1018,7 +1126,7 @@
         maintainAspectRatio: false,
         interaction: { mode: "index", intersect: false },
         plugins: { legend: { display: false }, tooltip: TOOLTIP_MONEY },
-        scales: { x: { ticks: { maxTicksLimit: 8 } }, y: { ticks: { callback: moneyTick } } }
+        scales: { x: { ticks: { maxTicksLimit: 8 } }, y: { ticks: { maxTicksLimit: 6, callback: moneyTick } } }
       }
     });
     var dailyColors = pd.daily.map(function (v) { return v >= 0 ? C_UP : C_DOWN; });
@@ -1037,8 +1145,8 @@
         plugins: { legend: { labels: { boxWidth: 12 } }, tooltip: TOOLTIP_MONEY },
         scales: {
           x: { ticks: { maxTicksLimit: 8 } },
-          y: { ticks: { callback: moneyTick } },
-          y1: { position: "right", grid: { drawOnChartArea: false }, ticks: { callback: moneyTick } }
+          y: { ticks: { maxTicksLimit: 6, callback: moneyTick } },
+          y1: { position: "right", grid: { drawOnChartArea: false }, ticks: { maxTicksLimit: 6, callback: moneyTick } }
         }
       }
     });
@@ -1094,7 +1202,7 @@
         indexAxis: "y",
         maintainAspectRatio: false,
         plugins: { legend: { display: false }, tooltip: TOOLTIP_MONEY },
-        scales: { x: { ticks: { callback: moneyTick } } }
+        scales: { x: { ticks: { maxTicksLimit: 6, callback: moneyTick } } }
       }
     });
     var today = new Date();
@@ -1107,7 +1215,7 @@
 
   /* ---------------- 基本面 & 股利 ---------------- */
   function renderFundamental() {
-    var twHeld = state.holdings.filter(function (h) { return h.market === "TW"; });
+    var twHeld = viewHoldings().filter(function (h) { return h.market === "TW"; });
     if (!state.revSym || !twHeld.some(function (h) { return h.symbol === state.revSym; })) {
       state.revSym = twHeld.length ? twHeld[0].symbol : null;
     }
@@ -1165,7 +1273,7 @@
         maintainAspectRatio: false,
         interaction: { mode: "index", intersect: false },
         plugins: { legend: { labels: { boxWidth: 12 } }, tooltip: TOOLTIP_MONEY },
-        scales: { x: { stacked: true, ticks: { maxTicksLimit: 12 } }, y: { stacked: true, ticks: { callback: moneyTick } } }
+        scales: { x: { stacked: true, ticks: { maxTicksLimit: 12 } }, y: { stacked: true, ticks: { maxTicksLimit: 6, callback: moneyTick } } }
       }
     });
   }
@@ -1187,7 +1295,7 @@
         maintainAspectRatio: false,
         interaction: { mode: "index", intersect: false },
         plugins: { legend: { labels: { boxWidth: 12 } }, tooltip: TOOLTIP_MONEY },
-        scales: { x: { stacked: true, ticks: { callback: moneyTick } }, y: { stacked: true } }
+        scales: { x: { stacked: true, ticks: { maxTicksLimit: 6, callback: moneyTick } }, y: { stacked: true } }
       }
     });
     var st = stress();
@@ -1210,7 +1318,7 @@
         indexAxis: "y",
         maintainAspectRatio: false,
         plugins: { legend: { display: false }, tooltip: TOOLTIP_MONEY },
-        scales: { x: { ticks: { callback: moneyTick } } }
+        scales: { x: { ticks: { maxTicksLimit: 6, callback: moneyTick } } }
       }
     });
     var conc = concentration();
@@ -1230,7 +1338,7 @@
         indexAxis: "y",
         maintainAspectRatio: false,
         plugins: { legend: { labels: { boxWidth: 12, font: { size: 11 } } }, tooltip: TOOLTIP_MONEY },
-        scales: { x: { stacked: true, ticks: { callback: moneyTick } }, y: { stacked: true } }
+        scales: { x: { stacked: true, ticks: { maxTicksLimit: 6, callback: moneyTick } }, y: { stacked: true } }
       }
     });
     var secs = sectors();
@@ -1337,7 +1445,7 @@
     document.getElementById("pd-perf-table").innerHTML = html;
   }
   function renderSparks() {
-    var rows = state.holdings.map(function (h) { return { h: h, v: valueOf(h) }; })
+    var rows = viewHoldings().map(function (h) { return { h: h, v: valueOf(h) }; })
       .sort(function (a, b) { return b.v - a.v; });
     var html = rows.map(function (r) {
       var info = sparkInfo(r.h);
@@ -1360,6 +1468,84 @@
         "</div><div class='pd-spark-sub'>" + esc(info.note) + "</div></div>";
     }).join("");
     document.getElementById("pd-sparks").innerHTML = html;
+  }
+
+  /* ---------------- 大盤溫度分頁 ---------------- */
+  function renderMarket() {
+    var mk = marketData();
+    var sig = marketSignal();
+    document.getElementById("pd-mk-light").innerHTML =
+      "<div class='pd-card-title'>今日大盤燈號（白話版）</div>" +
+      "<div class='pd-light-big' style='color:" + sig.color + ";'>" + esc(sig.light) + "</div>" +
+      "<div class='pd-light-note'>" + esc(sig.note) + "</div>" +
+      "<div class='pd-light-note'>" + esc(sig.marginNote) + "</div>" +
+      "<div class='pd-light-note'>大盤 " + (sig.above ? "站上" : "跌破") + " 20 日均線（" + thou(sig.ma20) + " 點）；法人近 3 日合計 " + (sig.three > 0 ? "+" : "") + sig.three + " 億元。</div>";
+    var win = 130;
+    var labels = DATES.slice(-win).map(function (d) { return (d.getMonth() + 1) + "/" + d.getDate(); });
+    mkChart("pd-mk-index", {
+      type: "line",
+      data: {
+        labels: labels,
+        datasets: [
+          { label: "加權指數", data: mk.taiex.slice(-win), borderColor: C_ACC, backgroundColor: "rgba(91,140,255,0.10)", fill: true, tension: 0.25, pointRadius: 0, borderWidth: 2, yAxisID: "y" },
+          { label: "櫃買指數", data: mk.tpex.slice(-win), borderColor: C_WARN, tension: 0.25, pointRadius: 0, borderWidth: 1.6, yAxisID: "y1" }
+        ]
+      },
+      options: {
+        maintainAspectRatio: false,
+        interaction: { mode: "index", intersect: false },
+        plugins: { legend: { labels: { boxWidth: 12 } }, tooltip: { callbacks: { label: function (ctx) { return ctx.dataset.label + ": " + thou(ctx.parsed.y); } } } },
+        scales: {
+          x: { ticks: { maxTicksLimit: 8 } },
+          y: { ticks: { maxTicksLimit: 6, callback: function (v) { return thou(v); } } },
+          y1: { position: "right", grid: { drawOnChartArea: false }, ticks: { maxTicksLimit: 6 } }
+        }
+      }
+    });
+    var flat165 = labels.map(function () { return 165; });
+    var flat150 = labels.map(function () { return 150; });
+    var flat140 = labels.map(function () { return 140; });
+    mkChart("pd-mk-margin", {
+      type: "line",
+      data: {
+        labels: labels,
+        datasets: [
+          { label: "融資維持率", data: mk.margin.slice(-win), borderColor: C_ACC, backgroundColor: "rgba(91,140,255,0.12)", fill: true, tension: 0.25, pointRadius: 0, borderWidth: 2 },
+          { label: "165% 安全線", data: flat165, borderColor: "rgba(47,209,138,.85)", borderDash: [6, 4], pointRadius: 0, borderWidth: 1.4 },
+          { label: "150% 警戒線", data: flat150, borderColor: "rgba(255,170,60,.9)", borderDash: [6, 4], pointRadius: 0, borderWidth: 1.4 },
+          { label: "140% 危險線", data: flat140, borderColor: "rgba(255,92,92,.9)", borderDash: [6, 4], pointRadius: 0, borderWidth: 1.4 }
+        ]
+      },
+      options: {
+        maintainAspectRatio: false,
+        interaction: { mode: "index", intersect: false },
+        plugins: { legend: { labels: { boxWidth: 12 } }, tooltip: { callbacks: { label: function (ctx) { return ctx.dataset.label + ": " + ctx.parsed.y + "%"; } } } },
+        scales: {
+          x: { ticks: { maxTicksLimit: 8 } },
+          y: { min: 125, ticks: { maxTicksLimit: 6, callback: function (v) { return v + "%"; } } }
+        }
+      }
+    });
+    mkChart("pd-mk-inst", {
+      type: "bar",
+      data: {
+        labels: mk.institutions.map(function (r) { return r.date; }),
+        datasets: [
+          { label: "外資", data: mk.institutions.map(function (r) { return r.foreign; }), backgroundColor: "#3b82f6", stack: "s", borderWidth: 0 },
+          { label: "投信", data: mk.institutions.map(function (r) { return r.trust; }), backgroundColor: "#8b5cf6", stack: "s", borderWidth: 0 },
+          { label: "自營商", data: mk.institutions.map(function (r) { return r.dealer; }), backgroundColor: "#f59e0b", stack: "s", borderWidth: 0 }
+        ]
+      },
+      options: {
+        maintainAspectRatio: false,
+        interaction: { mode: "index", intersect: false },
+        plugins: { legend: { labels: { boxWidth: 12 } }, tooltip: { callbacks: { label: function (ctx) { return ctx.dataset.label + ": " + (ctx.parsed.y > 0 ? "+" : "") + ctx.parsed.y + " 億"; } } } },
+        scales: {
+          x: { stacked: true, ticks: { maxTicksLimit: 10 } },
+          y: { stacked: true, ticks: { maxTicksLimit: 6, callback: function (v) { return v + "億"; } } }
+        }
+      }
+    });
   }
 
   /* ---------------- 管理持股彈窗 ---------------- */
@@ -1429,11 +1615,13 @@
     afterMutation();
   }
   function renderHoldList() {
-    var html = state.holdings.map(function (h, i) {
+    var needCost = state.holdings.filter(function (h) { return !(h.avgCost > 0); }).length;
+    var html = (needCost ? "<div class='pd-cost-warn'>⚠️ 有 " + needCost + " 檔持股成本「待補」，累計損益與報酬率暫會失真，請在上方表單補上平均成本。</div>" : "") +
+      state.holdings.map(function (h, i) {
       return "<div class='pd-hold'>" +
         "<span class='pd-mkt " + (h.market === "TW" ? "pd-mkt-tw" : "pd-mkt-us") + "'>" + h.market + "</span>" +
         "<span class='grow'><b style='color:#fff;'>" + esc(h.symbol) + "</b> " + esc(h.name) + "</span>" +
-        "<span>" + thou(h.shares) + " 股</span><span>成本 " + thou(h.avgCost) + "</span><span>配息 " + thou(h.divEst) + "</span>" +
+        "<span>" + thou(h.shares) + " 股</span><span>成本 " + (h.avgCost > 0 ? thou(h.avgCost) : "<span class='pd-tag pd-tag-muted'>待補</span>") + "</span><span>配息 " + thou(h.divEst) + "</span>" +
         "<button class='pd-btn' data-edit='" + i + "'>編輯</button>" +
         "<button class='pd-btn pd-btn-danger' data-del='" + i + "'>刪除</button>" +
         "</div>";
@@ -1465,6 +1653,32 @@
     document.getElementById("pd-f-import").value = "";
     afterMutation();
     alert("成功匯入 " + added + " 筆持股" + (skipped ? "，略過 " + skipped + " 筆格式錯誤" : ""));
+  }
+
+  /* ---------------- 從紀念品庫存同步台股持股 ---------------- */
+  function syncFromInventory() {
+    var inv = (window.DagooApp && window.DagooApp.getInventory) ? window.DagooApp.getInventory() : [];
+    if (!inv.length) { alert("紀念品庫存是空的，沒有東西可以同步。"); return; }
+    var twIdx = {};
+    state.holdings.forEach(function (h, i) { if (h.market === "TW") { twIdx[h.symbol] = i; } });
+    var added = 0, updated = 0;
+    inv.forEach(function (x) {
+      var code = String(x.code || "").trim().toUpperCase();
+      var shares = Number(x.shares) || 0;
+      if (!code || !(shares > 0)) { return; }
+      if (twIdx[code] !== undefined) {
+        var h = state.holdings[twIdx[code]];
+        if (h.shares !== shares) { h.shares = shares; updated++; }
+      } else {
+        state.holdings.push({ market: "TW", symbol: code, name: String(x.name || code), shares: shares, avgCost: 0, divEst: 0 });
+        twIdx[code] = state.holdings.length - 1;
+        added++;
+      }
+    });
+    if (!added && !updated) { alert("台股持股已與紀念品庫存一致，不需要同步。"); return; }
+    if (!confirm("從紀念品庫存同步台股持股：\n・新增 " + added + " 檔（平均成本待補）\n・更新 " + updated + " 檔股數\n\n既有平均成本會保留。確定？")) { return; }
+    afterMutation();
+    alert("已同步：新增 " + added + " 檔、更新 " + updated + " 檔股數。");
   }
 
   /* ---------------- 初始化 ---------------- */
