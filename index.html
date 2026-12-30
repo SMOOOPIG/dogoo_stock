@@ -101,7 +101,7 @@
       <div class="toolbar"><label><input type="checkbox" id="chk-missing" checked onchange="render()" /> 僅顯示庫存未持有（缺股）</label></div>
       <div class="table-wrap">
         <table>
-          <thead><tr><th>股號</th><th>股名</th><th>臨時會</th><th>紀念品（參考）</th><th>最後買進日</th><th>委託開始日</th><th>代領條件</th><th>操作</th></tr></thead>
+          <thead><tr><th>股號</th><th>股名</th><th>臨時會</th><th>紀念品（參考）</th><th>最後買進日</th><th>委託開始日</th><th>委託截止日</th><th>代領條件</th><th>操作</th></tr></thead>
           <tbody id="tbody-purchasable"></tbody>
         </table>
       </div>
@@ -141,7 +141,8 @@
     // 填入自動完成下拉選單
     document.getElementById("list-codes").innerHTML = Object.keys(DATA.stockMap).map(c => `<option value="${c}">${DATA.stockMap[c]}</option>`).join("");
     document.getElementById("list-names").innerHTML = Object.values(DATA.stockMap).map(n => `<option value="${n}"></option>`).join("");
-    document.getElementById("updated-at").textContent = "資料更新：" + DATA.updatedAt;
+    const notAllLive = DATA.syncStatus && (DATA.syncStatus.purchasable !== "live" || DATA.syncStatus.delegable !== "live");
+    document.getElementById("updated-at").textContent = "資料更新：" + DATA.updatedAt + (notAllLive ? " ⚠ 本次部分清單未能從官網取得，目前顯示上次留存資料" : "");
 
     function autoFillName() {
       const code = document.getElementById("in-code").value.trim();
@@ -313,7 +314,7 @@
       document.getElementById("tbody-purchasable").innerHTML = DATA.purchasable
         .filter(p => !missOnly || !invSet.has(p.code))
         .map(p => `<tr><td><strong>${p.code}</strong></td><td>${p.name}</td><td>${p.extra ? "✓" : "-"}</td><td>${p.gift}</td>
-          <td><strong style="color:#d97706">${p.lastBuy}</strong></td><td>${p.start}</td><td>${p.cond}</td>
+          <td><strong style="color:#d97706">${p.lastBuy}</strong></td><td>${p.start}</td><td>${p.deadline || "-"}</td><td>${p.cond}</td>
           <td>${invSet.has(p.code) ? '<span class="badge badge-green">已在庫存</span>' : `<button class="btn btn-success" onclick="markBought('${p.code}','${p.name}')">標記已買1股</button>`}</td></tr>`).join("");
 
       const ownOnly = document.getElementById("chk-owned").checked;

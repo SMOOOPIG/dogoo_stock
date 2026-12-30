@@ -126,15 +126,194 @@ def login_mode():
         print("=========================================")
         input()
         context.close()
-        if browser:
-            browser.close()
     print("登入狀態已儲存至 browser_profile 資料夾！")
 
 
+# ===== 表格解析（依表頭文字對應欄位；官方調整欄位順序/新增欄位也不會壞） =====
+HEADER_EXACT = {
+    "股號": "code", "代號": "code", "股票代號": "code",
+    "股名": "name", "名稱": "name", "股票名稱": "name", "公司名稱": "name",
+    "臨時會": "extra",
+    "紀念品": "gift", "紀念品內容": "gift", "贈品": "gift",
+    "紀念品效期": "giftExpiry", "效期": "giftExpiry",
+    "最後買進日": "lastBuy", "最後買入日": "lastBuy",
+    "股東會日期": "meetingDate", "股東會": "meetingDate",
+    "委託開始日": "start", "開始日": "start",
+    "委託截止日": "deadline", "截止日": "deadline", "委託期限": "deadline",
+    "本次代領條件": "cond", "代領條件": "cond", "領取條件": "cond", "條件": "cond",
+    "平台收購價": "price", "收購價": "price", "收購價格": "price",
+    "平台代領費": "fee", "代領費": "fee", "手續費": "fee",
+    "異地領": "remotePickup", "備註": "note",
+}
+# 表頭沒有完全命中時的關鍵字規則（陣列順序即優先權）
+HEADER_KEYWORDS = [
+    ("deadline", ("截止", "期限")),
+    ("start", ("開始",)),
+    ("lastBuy", ("最後買進", "最後買入", "買進")),
+    ("cond", ("條件",)),
+    ("price", ("收購價",)),
+    ("fee", ("代領費", "手續費", "費用")),
+    ("gift", ("紀念品", "贈品")),
+    ("meetingDate", ("股東會",)),
+    ("code", ("代號", "股號")),
+    ("name", ("股名", "名稱")),
+]
+BOOLEAN_HEADERS = {"extra", "remotePickup"}
+NUMERIC_HEADERS = {"price", "fee"}
+PAGE_SIZE = "100"
+MAX_PAGES = 30
+
+
+def clean_text(s):
+    return (s or "").replace("\u00a0", " ").strip()
+
+
+def norm_cell(val):
+    """正規化儲存格：去空白，單一「-」視為空值。"""
+    val = clean_text(val)
+    return "" if val == "-" else val
+
+
+def to_number(val):
+    """收購價/代領費轉數字；轉不動就保留原字串。"""
+    v = clean_text(val).replace(",", "")
+    try:
+        return int(v)
+    except ValueError:
+        try:
+            return float(v)
+        except ValueError:
+            return val
+
+
+def map_header(raw):
+    h = clean_text(raw)
+    # 官方表頭常帶排序箭頭（↑/↓/↕），比對前先剝掉
+    for ch in ("↑", "↓", "↕"):
+        h = h.replace(ch, "")
+    if h in HEADER_EXACT:
+        return HEADER_EXACT[h]
+    for field, keys in HEADER_KEYWORDS:
+        if any(k in h for k in keys):
+            return field
+    return None
+
+
+def parse_list_table(html):
+    """解析列表頁的表格；回傳 (headers, rows)，抓不到表格時回傳 ([], [])。"""
+    soup = BeautifulSoup(html, "html.parser")
+    table = None
+    for t in soup.find_all("table"):
+        if t.select("thead th") and t.select("tbody tr"):
+            table = t
+            break
+    if table is None:
+        return [], []
+    headers = [clean_text(th.get_text()) for th in table.select("thead th")]
+    fields = [map_header(h) for h in headers]
+    rows = []
+    for tr in table.select("tbody tr"):
+        tds = tr.find_all("td")
+        if not tds:
+            continue
+        row = {}
+        for i, field in enumerate(fields):
+            if field is None or i >= len(tds):
+                continue
+            val = norm_cell(tds[i].get_text())
+            if field in BOOLEAN_HEADERS:
+                row[field] = val != ""
+            elif field in NUMERIC_HEADERS:
+                row[field] = to_number(val) if val else ""
+            else:
+                row[field] = val
+        if not clean_text(row.get("code", "")) or not clean_text(row.get("name", "")):
+            continue
+        rows.append(row)
+    return headers, rows
+
+
+def normalize_items(rows, kind):
+    """整理成 data.js 既有欄位結構，index.html 不用改也能直接吃。"""
+    items = []
+    for r in rows:
+        item = {"code": r.get("code", ""), "name": r.get("name", "")}
+        if kind == "purchasable":
+            item["extra"] = bool(r.get("extra"))
+            item["gift"] = r.get("gift", "")
+            item["lastBuy"] = r.get("lastBuy", "")
+            item["start"] = r.get("start", "")
+            item["cond"] = r.get("cond", "")
+            if r.get("deadline"):
+                item["deadline"] = r["deadline"]
+        else:
+            item["gift"] = r.get("gift", "")
+            item["deadline"] = r.get("deadline", "")
+            item["cond"] = r.get("cond", "")
+            item["price"] = r.get("price") if isinstance(r.get("price"), (int, float)) else 0
+            item["fee"] = r.get("fee") if isinstance(r.get("fee"), (int, float)) else 0
+        items.append(item)
+    return items
+
+
+def _goto_and_check(page, url, label, raw_path):
+    """載入列表頁並確認登入狀態；未登入回傳 None。"""
+    page.goto(url, wait_until="networkidle", timeout=45000)
+    html = page.content()
+    if "登出" not in html:
+        print(f"【警告】{label}：登入狀態似乎已過期，請執行：python update_dagoo.py --login")
+        return None
+    with open(raw_path, "w", encoding="utf-8") as f:
+        f.write(html)
+    print(f"已成功抓取{label}頁面（已存成 {os.path.basename(raw_path)} 供檢查）")
+    return html
+
+
+def _set_page_size_max(page):
+    """把「每頁顯示」切到最大，減少翻頁次數；失敗不影響主流程。"""
+    try:
+        page.wait_for_selector("select", timeout=5000)
+        page.locator("select").first.select_option(PAGE_SIZE)
+        page.wait_for_timeout(1200)
+    except Exception:
+        pass
+
+
+def _parse_all_pages(page, label):
+    """解析表格，必要時按「下一頁」翻頁，最後依股號去重。"""
+    headers, rows = parse_list_table(page.content())
+    if not rows:
+        print(f"【警告】{label}：表格解析不到任何資料（官網版面可能改版）")
+        return None
+    seen = {r["code"] for r in rows}
+    for _ in range(MAX_PAGES):
+        try:
+            next_btn = page.locator("button", has_text="下一頁").first
+            if next_btn.count() == 0 or not next_btn.is_enabled():
+                break
+            next_btn.click()
+            page.wait_for_timeout(1200)
+            _, more = parse_list_table(page.content())
+            fresh = [r for r in more if r["code"] not in seen]
+            if not fresh:
+                break
+            seen.update(r["code"] for r in fresh)
+            rows.extend(fresh)
+        except Exception as e:
+            print(f"【警告】{label}：翻頁時發生例外（{e}），以已取得的 {len(rows)} 筆繼續")
+            break
+    print(f"{label}：共解析 {len(rows)} 筆（欄位：{'、'.join(headers)}）")
+    return rows
+
+
 def scrape_dagoo():
-    """背景靜默抓取大股頁面"""
-    purchasable = []
-    delegable = []
+    """登入並抓取「可買進列表」與「目前可委託列表」，實際解析成資料。
+
+    回傳 (purchasable, delegable)；任一列表解析失敗時以 None 表示，
+    由 main() 決定沿用上次資料，絕不用空資料或備援覆寫面板。
+    """
+    purchasable = None
+    delegable = None
     state_file = os.path.join(BASE_DIR, "state.json")
     with sync_playwright() as p:
         browser = None
@@ -149,17 +328,23 @@ def scrape_dagoo():
             )
             page = context.pages[0] if context.pages else context.new_page()
 
-        # 1. 抓可買進列表
-        page.goto(URL_PURCHASABLE, wait_until="networkidle", timeout=30000)
-        html_p = page.content()
-        if "登出" not in html_p:
-            print("【警告】登入狀態似乎已過期，請執行：python update_dagoo.py --login")
-        else:
-            soup = BeautifulSoup(html_p, "html.parser")
-            # 備註：此處會把頁面抓到的原始文字先存一份 raw_p.html，方便你對照選擇器
-            with open(os.path.join(BASE_DIR, "raw_purchasable.html"), "w", encoding="utf-8") as f:
-                f.write(html_p)
-            print("已成功抓取可買進列表頁面（已存成 raw_purchasable.html 供檢查）")
+        # 1. 可買進列表（任何單頁失敗都不拖垮另一頁）
+        try:
+            if _goto_and_check(page, URL_PURCHASABLE, "可買進列表",
+                               os.path.join(BASE_DIR, "raw_purchasable.html")) is not None:
+                _set_page_size_max(page)
+                purchasable = _parse_all_pages(page, "可買進列表")
+        except Exception as e:
+            print(f"【警告】可買進列表：抓取或解析失敗（{e}），將沿用上次資料")
+
+        # 2. 目前可委託列表
+        try:
+            if _goto_and_check(page, URL_DELEGABLE, "目前可委託列表",
+                               os.path.join(BASE_DIR, "raw_delegable.html")) is not None:
+                _set_page_size_max(page)
+                delegable = _parse_all_pages(page, "目前可委託列表")
+        except Exception as e:
+            print(f"【警告】目前可委託列表：抓取或解析失敗（{e}），將沿用上次資料")
 
         context.close()
         if browser:
@@ -167,32 +352,73 @@ def scrape_dagoo():
     return purchasable, delegable
 
 
+# 僅在「完全沒有上次資料可沿用」時的最後防線（解析成功後就不會再用到）
+FALLBACK_PURCHASABLE = [
+    {"code": "6698", "name": "旭輝應材", "extra": True, "gift": "未確定(2026:全家禮物卡35元)", "lastBuy": "26/12/28", "start": "27/01/14", "cond": "-"},
+    {"code": "2891", "name": "中信金", "extra": True, "gift": "未確定(2026:琉璃工房牡丹花開碗盤組)", "lastBuy": "27/02/01", "start": "27/02/25", "cond": "-"},
+    {"code": "1711", "name": "永光", "extra": False, "gift": "未確定(2026:全家禮物卡35元)", "lastBuy": "27/03/24", "start": "27/04/27", "cond": "身分證、健保卡、駕照"},
+]
+FALLBACK_DELEGABLE = [
+    {"code": "1310", "name": "台苯", "gift": "神守精華膠囊", "deadline": "27/01/09", "cond": "需身分證", "price": 3, "fee": 16},
+    {"code": "1591", "name": "駿吉", "gift": "全家禮物卡50元", "deadline": "26/12/27", "cond": "無", "price": 38, "fee": 9},
+    {"code": "3540", "name": "曜越", "gift": "統一商品卡50元", "deadline": "26/12/27", "cond": "無", "price": 37, "fee": 9},
+    {"code": "1449", "name": "佳和", "gift": "佳和口罩", "deadline": "26/12/27", "cond": "無", "price": 1, "fee": 16},
+]
+
+
+def load_previous_payload():
+    """讀取現有 data.js 的 JSON 內容（失敗回傳空 dict）。"""
+    try:
+        with open(OUTPUT_JS, "r", encoding="utf-8") as f:
+            text = f.read().strip()
+        if text.startswith("window.DAGOO_DATA"):
+            text = text[len("window.DAGOO_DATA"):]
+        text = text.strip()
+        if text.startswith("="):
+            text = text[1:]
+        data = json.loads(text.strip().rstrip(";"))
+        return data if isinstance(data, dict) else {}
+    except Exception as e:
+        print(f"讀取現有 data.js 失敗（本次將無法沿用上次資料）：{e}")
+        return {}
+
+
 def main():
     if "--login" in sys.argv:
         login_mode()
         return
 
+    # 先讀上次資料：解析失敗時沿用，股名對照表只增不減
+    prev = load_previous_payload()
+    prev_map = prev.get("stockMap") if isinstance(prev.get("stockMap"), dict) else {}
+    prev_purchasable = prev.get("purchasable") if isinstance(prev.get("purchasable"), list) else []
+    prev_delegable = prev.get("delegable") if isinstance(prev.get("delegable"), list) else []
+
     stock_map = fetch_stock_map()
+    merged_map = dict(prev_map)
+    merged_map.update(stock_map)
+
     p_live, d_live = scrape_dagoo()
 
-    # 若尚未完成網頁解析器，先保留已知基準資料不讓面板空白
-    purchasable = p_live or [
-        {"code": "6698", "name": "旭輝應材", "extra": True, "gift": "未確定(2026:全家禮物卡35元)", "lastBuy": "26/12/28", "start": "27/01/14", "cond": "-"},
-        {"code": "2891", "name": "中信金", "extra": True, "gift": "未確定(2026:琉璃工房牡丹花開碗盤組)", "lastBuy": "27/02/01", "start": "27/02/25", "cond": "-"},
-        {"code": "1711", "name": "永光", "extra": False, "gift": "未確定(2026:全家禮物卡35元)", "lastBuy": "27/03/24", "start": "27/04/27", "cond": "身分證、健保卡、駕照"},
-    ]
-    delegable = d_live or [
-        {"code": "1310", "name": "台苯", "gift": "神守精華膠囊", "deadline": "27/01/09", "cond": "需身分證", "price": 3, "fee": 16},
-        {"code": "1591", "name": "駿吉", "gift": "全家禮物卡50元", "deadline": "26/12/27", "cond": "無", "price": 38, "fee": 9},
-        {"code": "3540", "name": "曜越", "gift": "統一商品卡50元", "deadline": "26/12/27", "cond": "無", "price": 37, "fee": 9},
-        {"code": "1449", "name": "佳和", "gift": "佳和口罩", "deadline": "26/12/27", "cond": "無", "price": 1, "fee": 16},
-    ]
+    status = {"purchasable": "live", "delegable": "live"}
+    if p_live:
+        purchasable = normalize_items(p_live, "purchasable")
+    else:
+        purchasable = prev_purchasable or FALLBACK_PURCHASABLE
+        status["purchasable"] = "kept" if prev_purchasable else "fallback"
+        print("可買進列表本次未取得新資料，沿用上次內容。")
+    if d_live:
+        delegable = normalize_items(d_live, "delegable")
+    else:
+        delegable = prev_delegable or FALLBACK_DELEGABLE
+        status["delegable"] = "kept" if prev_delegable else "fallback"
+        print("可委託列表本次未取得新資料，沿用上次內容。")
 
     for s in purchasable + delegable:
-        stock_map[s["code"]] = s["name"]
+        merged_map[s["code"]] = s["name"]
 
     # ===== 「可委託」且「有庫存（缺股可買進）」過濾 + Discord 去重通知 =====
-    both_items = build_both_items(purchasable, delegable, stock_map)
+    both_items = build_both_items(purchasable, delegable, merged_map)
     last_notified = set(load_last_notified())
     new_items = [i for i in both_items if i["code"] not in last_notified]
 
@@ -209,14 +435,15 @@ def main():
 
     payload = {
         "updatedAt": datetime.now().strftime("%Y/%m/%d %H:%M"),
-        "stockMap": stock_map,
+        "syncStatus": status,
+        "stockMap": merged_map,
         "purchasable": purchasable,
         "delegable": delegable,
     }
 
     with open(OUTPUT_JS, "w", encoding="utf-8") as f:
         f.write(f"window.DAGOO_DATA = {json.dumps(payload, ensure_ascii=False, indent=2)};\n")
-    print(f"已更新 data.js（對照表共 {len(stock_map)} 檔）")
+    print(f"已更新 data.js（對照表共 {len(merged_map)} 檔；可買進 {len(purchasable)} 筆、可委託 {len(delegable)} 筆；狀態：{json.dumps(status, ensure_ascii=False)}）")
 
 
 if __name__ == "__main__":
