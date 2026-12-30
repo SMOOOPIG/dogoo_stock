@@ -1,5 +1,9 @@
 window.DAGOO_DATA = {
-  "updatedAt": "2026/12/30 07:00",
+  "updatedAt": "2026/12/30 14:52",
+  "syncStatus": {
+    "purchasable": "live",
+    "delegable": "live"
+  },
   "stockMap": {
     "00400A": "主動國泰動能高息",
     "00401A": "主動摩根台灣鑫收",
@@ -33482,7 +33486,7 @@ window.DAGOO_DATA = {
     "6689": "伊雲谷",
     "6691": "洋基工程",
     "6695": "芯鼎",
-    "6698": "旭輝應材",
+    "6698": "旭暉應材",
     "6706": "惠特",
     "6715": "嘉基",
     "6719": "力智",
@@ -33705,22 +33709,14 @@ window.DAGOO_DATA = {
   },
   "purchasable": [
     {
-      "code": "6698",
-      "name": "旭輝應材",
-      "extra": true,
-      "gift": "未確定(2026:全家禮物卡35元)",
-      "lastBuy": "26/12/28",
-      "start": "27/01/14",
-      "cond": "-"
-    },
-    {
       "code": "2891",
       "name": "中信金",
       "extra": true,
       "gift": "未確定(2026:琉璃工房牡丹花開碗盤組)",
       "lastBuy": "27/02/01",
       "start": "27/02/25",
-      "cond": "-"
+      "cond": "",
+      "deadline": "未定"
     },
     {
       "code": "1711",
@@ -33729,7 +33725,8 @@ window.DAGOO_DATA = {
       "gift": "未確定(2026:全家禮物卡35元)",
       "lastBuy": "27/03/24",
       "start": "27/04/27",
-      "cond": "身分證、健保卡、駕照"
+      "cond": "身分證、健保卡、駕照",
+      "deadline": "未定"
     }
   ],
   "delegable": [
@@ -33738,36 +33735,18 @@ window.DAGOO_DATA = {
       "name": "台苯",
       "gift": "神守精華膠囊",
       "deadline": "27/01/09",
-      "cond": "需身分證",
+      "cond": "身分證",
       "price": 3,
       "fee": 16
     },
     {
-      "code": "1591",
-      "name": "駿吉",
-      "gift": "全家禮物卡50元",
-      "deadline": "26/12/27",
-      "cond": "無",
-      "price": 38,
-      "fee": 9
-    },
-    {
-      "code": "3540",
-      "name": "曜越",
-      "gift": "統一商品卡50元",
-      "deadline": "26/12/27",
-      "cond": "無",
-      "price": 37,
-      "fee": 9
-    },
-    {
-      "code": "1449",
-      "name": "佳和",
-      "gift": "佳和口罩",
-      "deadline": "26/12/27",
-      "cond": "無",
-      "price": 1,
-      "fee": 16
+      "code": "6994",
+      "name": "富威電力",
+      "gift": "統一商品卡150元",
+      "deadline": "27/01/09",
+      "cond": "",
+      "price": 122,
+      "fee": 8
     }
   ]
 };
